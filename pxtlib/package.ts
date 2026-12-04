@@ -1078,15 +1078,17 @@ namespace pxt {
                 for (const pkg of this.sortedDeps()) {
                     pkg.parseJRes(this._jres)
                 }
-                const palBuf = (appTarget.runtime && appTarget.runtime.palette ? appTarget.runtime.palette : ["#000000", "#ffffff"])
-                    .map(s => ("000000" + parseInt(s.replace(/#/, ""), 16).toString(16)).slice(-6))
-                    .join("")
-                this._jres["__palette"] = {
-                    id: "__palette",
-                    data: palBuf,
-                    dataEncoding: "hex",
-                    mimeType: "application/x-palette"
-                }
+            }
+            // not cached with the rest: the palette can change after the resources are first read, e.g. when a
+            // package with a compileServiceVariant switches the variant (see getCompileOptionsAsync())
+            const palBuf = (appTarget.runtime && appTarget.runtime.palette ? appTarget.runtime.palette : ["#000000", "#ffffff"])
+                .map(s => ("000000" + parseInt(s.replace(/#/, ""), 16).toString(16)).slice(-6))
+                .join("")
+            this._jres["__palette"] = {
+                id: "__palette",
+                data: palBuf,
+                dataEncoding: "hex",
+                mimeType: "application/x-palette"
             }
             return this._jres
         }
@@ -1331,16 +1333,19 @@ namespace pxt {
                     }
                 }
             }
+            // Packages apply their palettes to appTarget while they load, but a package with a compileServiceVariant
+            // that loads later switches the variant, which rebuilds appTarget without them (setAppTargetVariant()).
+            // Apply them again, before the palette goes into the resources (__palette) and so into the program.
+            for (const dep of this.sortedDeps()) {
+                dep.patchAppTargetPalette();
+            }
+            this.patchAppTargetPalette();
+
             opts.jres = this.getJRes()
             const functionOpts = pxt.appTarget.runtime && pxt.appTarget.runtime.functionsOptions;
             opts.allowedArgumentTypes = functionOpts && functionOpts.extraFunctionEditorTypes && functionOpts.extraFunctionEditorTypes.map(info => info.typeName).concat("number", "boolean", "string");
             opts.unfetteredInitializers = pxt.appTarget.compile?.unfetteredInitializers;
 
-            for (const dep of this.sortedDeps()) {
-                dep.patchAppTargetPalette();
-            }
-
-            this.patchAppTargetPalette();
             return opts;
         }
 
