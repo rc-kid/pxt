@@ -521,6 +521,8 @@ export class ProjectView
                 cmds.maybeReconnectAsync(false, true);
             } else if (!this.state.home) {
                 cmds.maybeReconnectAsync(false, true);
+            } else {
+                this.scanForDeviceOnHome();
             }
         }
 
@@ -2963,6 +2965,43 @@ export class ProjectView
 
     private homeLoaded() {
         pxt.tickEvent('app.home');
+        this.scanForDeviceOnHome();
+    }
+
+    /**
+     * On the home screen, connects to a paired device if one is plugged in, and keeps the WebUSB connection
+     * listening, so that a device plugged in later connects too (onPacketIOConnectionChanged then sees it). Only in
+     * targets that detect the hardware variant from the device (appTheme.checkForHwVariantWebUSB); never asks to pair.
+     */
+    async scanForDeviceOnHome() {
+        if (!this.state.home || !pxt.usb.isEnabled || !pxt.appTarget.appTheme?.checkForHwVariantWebUSB)
+            return
+        if (pxt.packetio.isConnected())
+            return
+        try {
+            // leaving a project disconnects without waiting; let that finish so that we don't reuse its wrapper
+            await cmds.disconnectAsync()
+            if (!this.state.home)
+                return
+            await cmds.maybeReconnectAsync(false, true)
+        } catch (e) {
+            pxt.debug(`home: no device connected (${e?.message || e})`)
+        }
+    }
+
+    /**
+     * Called whenever the device connection changes, after the device has been identified (for HF2: after BININFO).
+     */
+    onPacketIOConnectionChanged() {
+        if (!this.state.home || !pxt.packetio.isConnected())
+            return
+        pxt.packetio.initAsync().then(wr => {
+            if (!wr?.familyID)
+                return
+            const v = this.hwVariantForFamily(wr.familyID)
+            const name = v ? (v.card?.name || v.description || v.name) : undefined
+            pxt.log(`home: device connected, family 0x${wr.familyID.toString(16)}, ${v ? `hardware ${v.name} (${name})` : "unknown hardware"}`)
+        })
     }
 
     private editorLoaded() {
@@ -3467,6 +3506,26 @@ export class ProjectView
             });
     }
 
+    /**
+     * The hardware variant (hw---* package config) whose UF2 family is the given one, or undefined. The first match
+     * wins.
+     */
+    hwVariantForFamily(familyID: number): pxt.PackageConfig {
+        if (!familyID)
+            return undefined
+        for (const v of pxt.getHwVariants()) {
+            const compile = pxt.U.clone(pxt.appTarget.compile)
+            if (v.compileServiceVariant) {
+                const c2 = pxt.appTarget.variants[v.compileServiceVariant]
+                if (c2.compile)
+                    pxt.U.jsonCopyFrom(compile, c2.compile)
+            }
+            if (parseInt(compile.uf2Family) === familyID)
+                return v
+        }
+        return undefined
+    }
+
     private checkWebUSBVariant = true
     checkForHwVariant() {
         if (pxt.hwVariant || !pxt.hasHwVariants())
@@ -3490,25 +3549,16 @@ export class ProjectView
                 // found, the pairing dialog below comes up
                 .then(wr => wr.reconnectAsync().then(() => wr))
                 .then(wr => {
-                    if (wr.familyID) {
-                        for (let v of variants) {
-                            let compile = pxt.U.clone(pxt.appTarget.compile)
-                            if (v.compileServiceVariant) {
-                                let c2 = pxt.appTarget.variants[v.compileServiceVariant]
-                                if (c2.compile)
-                                    pxt.U.jsonCopyFrom(compile, c2.compile)
-                            }
-                            if (parseInt(compile.uf2Family) === wr.familyID) {
-                                pxt.setHwVariant(v.name)
-                                pxt.tickEvent("projects.choosehwvariant", {
-                                    hwid: pxt.hwVariant,
-                                    card: "HID-" + pxt.hwVariant
-                                });
-                                this.reloadHeaderAsync()
-                                    .then(() => this.compile())
-                                return
-                            }
-                        }
+                    const v = this.hwVariantForFamily(wr.familyID)
+                    if (v) {
+                        pxt.setHwVariant(v.name)
+                        pxt.tickEvent("projects.choosehwvariant", {
+                            hwid: pxt.hwVariant,
+                            card: "HID-" + pxt.hwVariant
+                        });
+                        this.reloadHeaderAsync()
+                            .then(() => this.compile())
+                        return
                     }
                     this.checkWebUSBVariant = false
                     this.checkForHwVariant()
@@ -6073,7 +6123,10 @@ function parseLocalToken() {
 function initPacketIO() {
     pxt.debug(`packetio: hook events`)
     pxt.packetio.configureEvents(
-        () => data.invalidate("packetio:*"),
+        () => {
+            data.invalidate("packetio:*")
+            theEditor?.onPacketIOConnectionChanged()
+        },
         (buf, isErr) => {
             try {
                 const data = Util.fromUTF8(Util.uint8ArrayToString(buf))
@@ -6859,7 +6912,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 } as pxt.editor.EditorMessageNewProjectRequest)
                 return Promise.resolve();
             }
-            if (showHome) return Promise.resolve();
+            if (showHome) {
+                theEditor.scanForDeviceOnHome();
+                return Promise.resolve();
+            }
 
             // default handlers
             const ent = theEditor.settings.fileHistory.filter(e => !!workspace.getHeader(e.id))[0];
