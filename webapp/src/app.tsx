@@ -3486,6 +3486,9 @@ export class ProjectView
             && pxt.appTarget.appTheme.checkForHwVariantWebUSB
             && this.checkWebUSBVariant) {
             pxt.packetio.initAsync(true)
+                // the wrapper learns the family from the device when it connects (BININFO); if no paired device is
+                // found, the pairing dialog below comes up
+                .then(wr => wr.reconnectAsync().then(() => wr))
                 .then(wr => {
                     if (wr.familyID) {
                         for (let v of variants) {

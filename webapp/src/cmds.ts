@@ -481,7 +481,10 @@ export async function initAsync() {
 
     // check if webUSB is available and usable
     const canUseWebUSBInCurrentShell = !pxt.BrowserUtils.isPxtElectron() || pxt.BrowserUtils.isPxtElectronWebUSBDeployEnabled();
-    if ((pxt.appTarget?.compile?.isNative || pxt.appTarget?.compile?.hasHex) && canUseWebUSBInCurrentShell) {
+    // with no hardware variant selected yet, the base target may not compile to hex, but WebUSB is still needed to detect
+    // the variant from the connected device (checkForHwVariantWebUSB)
+    const detectHwVariant = !!pxt.appTarget?.appTheme?.checkForHwVariantWebUSB && pxt.hasHwVariants() && !pxt.hwVariant;
+    if ((pxt.appTarget?.compile?.isNative || pxt.appTarget?.compile?.hasHex || detectHwVariant) && canUseWebUSBInCurrentShell) {
         if (pxt.shell.getControllerMode() !== pxt.shell.ControllerMode.App && pxt.usb.isAvailable() && pxt.appTarget?.compile?.webUSB) {
             log(`enabled webusb`);
             pxt.usb.setEnabled(true);
