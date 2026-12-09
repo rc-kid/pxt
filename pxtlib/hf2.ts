@@ -188,9 +188,16 @@ namespace pxt.HF2 {
 
         constructor(public readonly io: pxt.packetio.PacketIO) {
             let frames: Uint8Array[] = []
-            io.onDeviceConnectionChanged = connect =>
+            io.onDeviceConnectionChanged = connect => {
+                // a reconnect in progress (e.g. the one after flashing, waiting for the device to come back) finds
+                // the device itself; starting another would make them talk over each other
+                if (connect && this.reconnectPromise) {
+                    log(`device connected; reconnect already in progress`)
+                    return
+                }
                 this.disconnectAsync()
-                    .then(() => connect && this.reconnectAsync());
+                    .then(() => connect && this.reconnectAsync())
+            }
             io.onSerial = (b, e) => this.onSerial(b, e)
             io.onData = buf => {
                 let tp = buf[0] & HF2_FLAG_MASK
@@ -307,7 +314,23 @@ namespace pxt.HF2 {
             return this.io.isConnecting() || (this.io.isConnected() && !this.initialized)
         }
 
+        private reconnectPromise: Promise<void>;
+
+        /**
+         * Connects to the device, retrying a few times. One at a time: a call while a reconnect is in progress
+         * gets that one's result. Two at once send their messages in turn and get each other's answers (out of
+         * sync, timeouts).
+         */
         reconnectAsync(): Promise<void> {
+            if (!this.reconnectPromise) {
+                this.reconnectTries = 0 // a new loop, even if the last one gave up
+                this.reconnectPromise = this.reconnectCoreAsync()
+                    .finally(() => { this.reconnectPromise = undefined })
+            }
+            return this.reconnectPromise
+        }
+
+        private reconnectCoreAsync(): Promise<void> {
             this.resetState()
             log(`reconnect raw=${this.rawMode}`);
 
@@ -318,7 +341,7 @@ namespace pxt.HF2 {
                         this.reconnectTries++
                         log(`error ${e.message}; reconnecting attempt #${this.reconnectTries}`)
                         return U.delay(500)
-                            .then(() => this.reconnectAsync())
+                            .then(() => this.reconnectCoreAsync())
                     } else {
                         throw e
                     }
