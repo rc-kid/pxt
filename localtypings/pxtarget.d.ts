@@ -844,7 +844,7 @@ declare namespace ts.pxtc {
         flashEnd?: number;
         flashUsableEnd?: number;
         flashChecksumAddr?: number;
-        flashStart?: number; // where the program's flash starts in the address space (e.g. 0x10000000 on RP2040/RP2350); with flashEnd, where the editor may look for the source embedded on a device
+        flashStart?: number; // where flash starts in the address space (e.g. 0x10000000 on RP2040/RP2350); the editor looks for the source embedded on a device from flashStart to flashStart + flashEnd (flashEnd is the flash size in practice)
         ramSize?: number;
         patches?: pxt.Map<UpgradePolicy[]>; // semver range -> upgrade policies
         pyPatches?: pxt.Map<UpgradePolicy[]>; // semver range -> upgrade policies

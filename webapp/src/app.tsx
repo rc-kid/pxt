@@ -3025,9 +3025,8 @@ export class ProjectView
         this.checkingDeviceGame = true
         try {
             const start = Date.now()
-            // flashEnd is an address, but some variants (RP2040/RP2350) give the flash size there
-            const flashEnd = compile.flashEnd > compile.flashStart ? compile.flashEnd : compile.flashStart + compile.flashEnd
-            const src = await wr.findEmbeddedSourceAsync(compile.flashStart, flashEnd)
+            // flashEnd is the flash size in practice (the end address only where flash starts at 0)
+            const src = await wr.findEmbeddedSourceAsync(compile.flashStart, compile.flashStart + compile.flashEnd)
             const took = `${Date.now() - start}ms`
             if (!src) {
                 pxt.log(`${where}: device game: no source found (${took})`)
