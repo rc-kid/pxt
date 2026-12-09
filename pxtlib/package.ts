@@ -1315,6 +1315,10 @@ namespace pxt {
                         eURL: pxt.appTarget.appTheme.embedUrl,
                         eVER: pxt.appTarget.versions ? pxt.appTarget.versions.target : "",
                         pxtTarget: appTarget.id,
+                        // which project the binary was built from, and from which sources: a device's game can be
+                        // matched with a project in the workspace without unpacking the sources
+                        projectId: this.projectId(),
+                        srcHash: this.sourceHash(),
                     })
                     opts.embedBlob = ts.pxtc.encodeBase64(U.uint8ArrayToString(buf))
                 }
@@ -1368,6 +1372,43 @@ namespace pxt {
 
             cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE);
             return cfg;
+        }
+
+        /**
+         * The id of the workspace project this package is (its header id), or undefined (e.g. in the CLI).
+         */
+        projectId(): string {
+            const m = /^workspace:(.+)$/.exec(this._verspec || "")
+            return m ? m[1] : undefined
+        }
+
+        /**
+         * Hash of a project's sources, as embedded in its binary (embedMeta.srcHash): sha256 of the JSON of pxt.json
+         * and the files it lists (files, testFiles), as stored, sorted by name, without the edit history. It is
+         * computed from the stored files alone, so a binary can be compared with any project in the workspace
+         * without loading it. Equal hashes mean the same sources.
+         */
+        static sourceHashOf(readFile: (name: string) => string): string {
+            const files: Map<string> = {}
+            const cfgText = readFile(pxt.CONFIG_NAME)
+            if (cfgText != null) {
+                files[pxt.CONFIG_NAME] = cfgText
+                const cfg = U.jsonTryParse(cfgText) as pxt.PackageConfig
+                for (const f of (cfg?.files || []).concat(cfg?.testFiles || [])) {
+                    if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue
+                    const text = readFile(f)
+                    if (text != null)
+                        files[f] = text
+                }
+            }
+            return U.sha256(JSON.stringify(U.sortObjectFields(files)))
+        }
+
+        /**
+         * sourceHashOf() this package's current files.
+         */
+        sourceHash(): string {
+            return MainPackage.sourceHashOf(f => this.readFile(f))
         }
 
         async filesToBePublishedAsync(allowPrivate = false, packExternalExtensions = false): Promise<Map<string>> {

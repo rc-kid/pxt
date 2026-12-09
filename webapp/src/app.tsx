@@ -2993,15 +2993,66 @@ export class ProjectView
      * Called whenever the device connection changes, after the device has been identified (for HF2: after BININFO).
      */
     onPacketIOConnectionChanged() {
-        if (!this.state.home || !pxt.packetio.isConnected())
+        if (!pxt.packetio.isConnected())
             return
-        pxt.packetio.initAsync().then(wr => {
-            if (!wr?.familyID)
+        pxt.packetio.initAsync().then(wr => this.checkDeviceGameAsync(wr))
+    }
+
+    private checkingDeviceGame = false
+
+    /**
+     * Identifies the connected device's hardware and the game on it: finds the source embedded in its program and
+     * compares the project id and source hash stored with it (embedMeta.projectId, srcHash) with the workspace.
+     * For now it only reports what it found in the console.
+     */
+    private async checkDeviceGameAsync(wr: pxt.packetio.PacketIOWrapper) {
+        if (this.checkingDeviceGame || !wr?.familyID || !(wr instanceof pxt.HF2.Wrapper))
+            return
+        if (wr.isFlashing() || wr.bootloaderMode)
+            return
+        const where = this.state.home ? "home" : "editor"
+        const v = this.hwVariantForFamily(wr.familyID)
+        const name = v ? (v.card?.name || v.description || v.name) : undefined
+        pxt.log(`${where}: device connected, family 0x${wr.familyID.toString(16)}, ${v ? `hardware ${v.name} (${name})` : "unknown hardware"}`)
+        if (!v)
+            return
+        const compile = this.hwVariantCompile(v)
+        if (compile.flashStart === undefined || !compile.flashEnd) {
+            pxt.log(`${where}: device game: unknown flash layout (compile.flashStart, flashEnd), not looking`)
+            return
+        }
+
+        this.checkingDeviceGame = true
+        try {
+            const start = Date.now()
+            // flashEnd is an address, but some variants (RP2040/RP2350) give the flash size there
+            const flashEnd = compile.flashEnd > compile.flashStart ? compile.flashEnd : compile.flashStart + compile.flashEnd
+            const src = await wr.findEmbeddedSourceAsync(compile.flashStart, flashEnd)
+            const took = `${Date.now() - start}ms`
+            if (!src) {
+                pxt.log(`${where}: device game: no source found (${took})`)
                 return
-            const v = this.hwVariantForFamily(wr.familyID)
-            const name = v ? (v.card?.name || v.description || v.name) : undefined
-            pxt.log(`home: device connected, family 0x${wr.familyID.toString(16)}, ${v ? `hardware ${v.name} (${name})` : "unknown hardware"}`)
-        })
+            }
+            const meta = src.meta || {}
+            const at = `at 0x${src.address.toString(16)}, ${took}`
+            if (!meta.projectId) {
+                pxt.log(`${where}: device game "${meta.name}": no project id (built before ids were embedded, or by the CLI) (${at})`)
+                return
+            }
+            const header = workspace.getHeader(meta.projectId)
+            if (!header) {
+                pxt.log(`${where}: device game "${meta.name}": a project that is not in this workspace (${meta.projectId}) (${at})`)
+                return
+            }
+            const text = await workspace.getTextAsync(header.id)
+            const same = !!meta.srcHash && meta.srcHash === pxt.MainPackage.sourceHashOf(f => text?.[f])
+            const open = header.id === this.state.header?.id ? ", the open project" : ""
+            pxt.log(`${where}: device game "${meta.name}": project "${header.name}"${open}, ${same ? "same sources" : "different sources (another version)"} (${at})`)
+        } catch (e) {
+            pxt.log(`${where}: device game: check failed (${e?.message || e})`)
+        } finally {
+            this.checkingDeviceGame = false
+        }
     }
 
     private editorLoaded() {
@@ -3514,16 +3565,24 @@ export class ProjectView
         if (!familyID)
             return undefined
         for (const v of pxt.getHwVariants()) {
-            const compile = pxt.U.clone(pxt.appTarget.compile)
-            if (v.compileServiceVariant) {
-                const c2 = pxt.appTarget.variants[v.compileServiceVariant]
-                if (c2.compile)
-                    pxt.U.jsonCopyFrom(compile, c2.compile)
-            }
-            if (parseInt(compile.uf2Family) === familyID)
+            if (parseInt(this.hwVariantCompile(v).uf2Family) === familyID)
                 return v
         }
         return undefined
+    }
+
+    /**
+     * The compile options of a hardware variant (hw---* package config): the target's, with its compile service
+     * variant's on top.
+     */
+    hwVariantCompile(v: pxt.PackageConfig): ts.pxtc.CompileTarget {
+        const compile = pxt.U.clone(pxt.appTarget.compile)
+        if (v.compileServiceVariant) {
+            const c2 = pxt.appTarget.variants[v.compileServiceVariant]
+            if (c2.compile)
+                pxt.U.jsonCopyFrom(compile, c2.compile)
+        }
+        return compile
     }
 
     private checkWebUSBVariant = true

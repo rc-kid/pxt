@@ -182,6 +182,13 @@ namespace pxt.HF2 {
             pxt.debug("HF2: " + msg)
     }
 
+    export interface EmbeddedSourceInfo {
+        address: number; // of the magic
+        meta: any; // embedMeta: compression, headerSize, textSize, name, projectId, srcHash...
+        textAddress: number; // the compressed header and files
+        textSize: number;
+    }
+
     export class Wrapper implements pxt.packetio.PacketIOWrapper {
         private initialized = false;
         private cmdSeq = U.randomUint32();
@@ -495,6 +502,63 @@ namespace pxt.HF2 {
             write32(args, 4, numwords)
             U.assert(numwords <= 64) // just sanity check
             return this.talkAsync(HF2_CMD_READ_WORDS, args)
+        }
+
+        private async readBytesAsync(addr: number, len: number): Promise<Uint8Array> {
+            const res = new Uint8Array(len)
+            for (let pos = 0; pos < len; pos += 256) {
+                const n = Math.min(256, len - pos)
+                const buf = await this.readWordsAsync(addr + pos, (n + 3) >> 2)
+                U.memcpy(res, pos, buf, 0, n)
+            }
+            return res
+        }
+
+        /**
+         * Finds the source embedded in the program on the device (see pxtc.hexfile.packSource) and returns where it
+         * is and its metadata (the compiler's embedMeta), or undefined if there is none. Application mode only;
+         * gives up (undefined) when flashing starts.
+         *
+         * The source is searched for from flashStart on (it starts 16-byte aligned), until flashEnd or until 8 kB
+         * of erased flash in a row (past the end of the program).
+         * TODO: a fixed place in the program telling where the source is would save the search.
+         */
+        async findEmbeddedSourceAsync(flashStart: number, flashEnd: number): Promise<EmbeddedSourceInfo> {
+            if (this.bootloaderMode || this.rawMode)
+                return undefined
+            const magic = [0x41, 0x14, 0x0E, 0x2F, 0xB8, 0x2F, 0xA2, 0xBB]
+            const chunk = 256
+            let erased = 0
+            for (let addr = flashStart; addr + chunk <= flashEnd; addr += chunk) {
+                if (this.flashing)
+                    return undefined
+                const buf = await this.readWordsAsync(addr, chunk >> 2)
+                let isErased = true
+                for (let i = 0; i < chunk && isErased; ++i)
+                    if (buf[i] != 0xff)
+                        isErased = false
+                if (isErased) {
+                    if (++erased * chunk >= 8 * 1024)
+                        return undefined
+                    continue
+                }
+                erased = 0
+                outer: for (let p = 0; p < chunk; p += 16) {
+                    for (let i = 0; i < magic.length; ++i)
+                        if (buf[p + i] != magic[i])
+                            continue outer
+                    const metaSize = buf[p + 8] | (buf[p + 9] << 8)
+                    const textSize = read32(buf, p + 10)
+                    const metaAddr = addr + p + 16
+                    try {
+                        const meta = JSON.parse(U.fromUTF8Array(await this.readBytesAsync(metaAddr, metaSize)))
+                        return { address: addr + p, meta, textAddress: metaAddr + metaSize, textSize }
+                    } catch (e) {
+                        log(`embedded source at 0x${(addr + p).toString(16)}: bad metadata (${e.message})`)
+                    }
+                }
+            }
+            return undefined
         }
 
         pingAsync() {
