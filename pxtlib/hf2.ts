@@ -561,6 +561,14 @@ namespace pxt.HF2 {
             return undefined
         }
 
+        /**
+         * Reads the source found by findEmbeddedSourceAsync() from the device: the whole embedded block (magic,
+         * metadata, compressed header and files), for pxt.cpp.unpackSourceFromBinAsync().
+         */
+        readEmbeddedSourceAsync(src: EmbeddedSourceInfo): Promise<Uint8Array> {
+            return this.readBytesAsync(src.address, src.textAddress + src.textSize - src.address)
+        }
+
         pingAsync() {
             if (this.rawMode)
                 return Promise.resolve()

@@ -3041,12 +3041,15 @@ export class ProjectView
             const header = workspace.getHeader(meta.projectId)
             if (!header) {
                 pxt.log(`${where}: device game "${meta.name}": a project that is not in this workspace (${meta.projectId}) (${at})`)
+                await this.offerDeviceGameAsync(wr, src)
                 return
             }
             const text = await workspace.getTextAsync(header.id)
             const same = !!meta.srcHash && meta.srcHash === pxt.MainPackage.sourceHashOf(f => text?.[f])
             const open = header.id === this.state.header?.id ? ", the open project" : ""
             pxt.log(`${where}: device game "${meta.name}": project "${header.name}"${open}, ${same ? "same sources" : "different sources (another version)"} (${at})`)
+            if (!same)
+                await this.logDeviceGameDiffAsync(wr, src, text)
         } catch (e) {
             pxt.log(`${where}: device game: check failed (${e?.message || e})`)
         } finally {
@@ -3554,6 +3557,90 @@ export class ProjectView
                         }
                     });
             });
+    }
+
+    /**
+     * Debugging (?dbg=1): logs how the game on the device differs from a project's stored files, file by file.
+     */
+    private async logDeviceGameDiffAsync(wr: pxt.HF2.Wrapper, src: pxt.HF2.EmbeddedSourceInfo, text: pxt.workspace.ScriptText) {
+        const data = await pxt.cpp.unpackSourceFromBinAsync(await wr.readEmbeddedSourceAsync(src))
+        const dev = JSON.parse(data.source) as pxt.Map<string>
+        const devHash = pxt.MainPackage.sourceHashOf(f => dev[f])
+        pxt.debug(`device game diff: srcHash ${src.meta.srcHash}, hash of the device's files ${devHash}, of the project's ${pxt.MainPackage.sourceHashOf(f => text?.[f])}`)
+        const names = Object.keys(dev).concat(Object.keys(text || {}).filter(f => !(f in dev))).sort()
+        for (const f of names) {
+            const a = dev[f], b = text?.[f]
+            if (a === b) {
+                pxt.debug(`  ${f}: same`)
+            } else if (a == null || b == null) {
+                pxt.debug(`  ${f}: only ${a == null ? "in the project" : "on the device"}`)
+            } else {
+                let i = 0
+                while (i < a.length && a[i] === b[i]) i++
+                pxt.debug(`  ${f}: differs at ${i} (device ${a.length}, project ${b.length} chars)\n    device:  ${JSON.stringify(a.slice(Math.max(0, i - 40), i + 80))}\n    project: ${JSON.stringify(b.slice(Math.max(0, i - 40), i + 80))}`)
+            }
+        }
+    }
+
+    // device games (project ids) the user didn't want to open, not offered again in this session
+    private declinedDeviceGames: pxt.Map<boolean> = {}
+
+    /**
+     * Offers to open the game on the device, a project that is not in the workspace. If accepted, reads its source
+     * from the device and adds it to the workspace under the same project id (so that the device's game matches it
+     * from then on), then opens it.
+     */
+    private async offerDeviceGameAsync(wr: pxt.HF2.Wrapper, src: pxt.HF2.EmbeddedSourceInfo) {
+        const meta = src.meta
+        if (this.declinedDeviceGames[meta.projectId])
+            return
+        const ok = await core.confirmAsync({
+            header: lf("Open the game from your device?"),
+            body: lf("The device has the game \"{0}\", which isn't in your projects. Do you want to add it and open it?", meta.name || lf("Untitled")),
+            agreeLbl: lf("Open it"),
+            disagreeLbl: lf("Not now"),
+        })
+        if (!ok) {
+            this.declinedDeviceGames[meta.projectId] = true
+            return
+        }
+
+        pxt.tickEvent("devicegame.import")
+        core.showLoading("devicegame", lf("loading the game from your device..."))
+        try {
+            const bin = await wr.readEmbeddedSourceAsync(src)
+            const data = await pxt.cpp.unpackSourceFromBinAsync(bin)
+            const defaultImporter = this.hexFileImporters.find(fi => fi.id == "default")
+            if (!data?.meta || !defaultImporter.canImport(data))
+                throw new Error("the source on the device is not a project for this editor")
+            const files = JSON.parse(data.source) as pxt.workspace.ScriptText
+            const targetVersion = data.meta.targetVersions?.target
+            const checkAsync = this.tryCheckTargetVersionAsync(targetVersion)
+            if (checkAsync) {
+                core.hideLoading("devicegame")
+                await checkAsync
+                return
+            }
+            const h = {
+                id: meta.projectId, // kept: the project is the device's game
+                target: pxt.appTarget.id,
+                targetVersion,
+                editor: data.meta.editor,
+                name: data.meta.name,
+                meta: {},
+                pubId: "",
+                pubCurrent: false
+            } as pxt.workspace.Header
+            const hd = await workspace.installAsync(h, files, true)
+            pxt.log(`device game "${meta.name}" added as project ${hd.id}`)
+            await this.loadHeaderAsync(hd, null)
+        } catch (e) {
+            pxt.reportException(e)
+            core.errorNotification(lf("Oops, the game could not be loaded from your device"))
+            pxt.log(`device game: import failed (${e?.message || e})`)
+        } finally {
+            core.hideLoading("devicegame")
+        }
     }
 
     /**

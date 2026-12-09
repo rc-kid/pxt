@@ -195,12 +195,12 @@ namespace pxt.cpp {
         });
     }
 
-    export function unpackSourceFromHexAsync(dat: Uint8Array): Promise<HexFile> { // string[] (guid)
-        function error(e: string) {
-            pxt.debug(e);
-            return Promise.reject(new Error(e));
-        }
+    function unpackError(e: string): Promise<HexFile> {
+        pxt.debug(e);
+        return Promise.reject(new Error(e));
+    }
 
+    export function unpackSourceFromHexAsync(dat: Uint8Array): Promise<HexFile> { // string[] (guid)
         let rawEmbed: RawEmbed
 
         // UF2?
@@ -221,8 +221,20 @@ namespace pxt.cpp {
             rawEmbed = extractSource(str || "")
         }
 
+        return unpackRawEmbedAsync(rawEmbed)
+    }
+
+    /**
+     * Unpacks the source embedded in a binary image, e.g. read from a device's flash; the source may start
+     * anywhere in it (16-byte aligned).
+     */
+    export function unpackSourceFromBinAsync(bin: Uint8Array): Promise<HexFile> {
+        return unpackRawEmbedAsync(extractSourceFromBin(bin))
+    }
+
+    function unpackRawEmbedAsync(rawEmbed: RawEmbed): Promise<HexFile> {
         if (!rawEmbed || !rawEmbed.meta || !rawEmbed.text) {
-            return error("This .hex file doesn't contain source.");
+            return unpackError("This .hex file doesn't contain source.");
         }
 
         let hd: {
@@ -233,7 +245,7 @@ namespace pxt.cpp {
             target?: string;
         } = JSON.parse(rawEmbed.meta)
         if (!hd) {
-            return error("This .hex file is not valid.");
+            return unpackError("This .hex file is not valid.");
         }
         else if (hd.compression == "LZMA") {
             return lzmaDecompressAsync(rawEmbed.text)
@@ -246,7 +258,7 @@ namespace pxt.cpp {
                     return { meta: hd as any, source: text }
                 })
         } else if (hd.compression) {
-            return error(`Compression type ${hd.compression} not supported.`);
+            return unpackError(`Compression type ${hd.compression} not supported.`);
         } else {
             return Promise.resolve({ source: fromUTF8Bytes(rawEmbed.text) });
         }

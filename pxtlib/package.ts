@@ -1318,7 +1318,7 @@ namespace pxt {
                         // which project the binary was built from, and from which sources: a device's game can be
                         // matched with a project in the workspace without unpacking the sources
                         projectId: this.projectId(),
-                        srcHash: this.sourceHash(),
+                        srcHash: MainPackage.sourceHashOf(f => files[f]),
                     })
                     opts.embedBlob = ts.pxtc.encodeBase64(U.uint8ArrayToString(buf))
                 }
@@ -1383,18 +1383,20 @@ namespace pxt {
         }
 
         /**
-         * Hash of a project's sources, as embedded in its binary (embedMeta.srcHash): sha256 of the JSON of pxt.json
-         * and the files it lists (files, testFiles), as stored, sorted by name, without the edit history. It is
-         * computed from the stored files alone, so a binary can be compared with any project in the workspace
-         * without loading it. Equal hashes mean the same sources.
+         * Hash of a project's sources (embedMeta.srcHash): sha256 of the JSON of pxt.json and the files it lists
+         * (files, testFiles), sorted by name, without the edit history. pxt.json is normalized first
+         * (normalizedConfigForHash), so that the files embedded in a binary (filesToBePublishedAsync) and the
+         * project's stored files give the same hash: a binary can be compared with any project in the workspace
+         * without loading it, and a project imported from a binary matches it. Equal hashes mean the same sources.
          */
         static sourceHashOf(readFile: (name: string) => string): string {
             const files: Map<string> = {}
             const cfgText = readFile(pxt.CONFIG_NAME)
             if (cfgText != null) {
-                files[pxt.CONFIG_NAME] = cfgText
                 const cfg = U.jsonTryParse(cfgText) as pxt.PackageConfig
+                files[pxt.CONFIG_NAME] = cfg ? Package.stringifyConfig(MainPackage.normalizedConfigForHash(cfg)) : cfgText
                 for (const f of (cfg?.files || []).concat(cfg?.testFiles || [])) {
+                    // skip history file and the pxt cfg (not end user visible, history file can get really large)
                     if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue
                     const text = readFile(f)
                     if (text != null)
@@ -1405,10 +1407,23 @@ namespace pxt {
         }
 
         /**
-         * sourceHashOf() this package's current files.
+         * pxt.json as it counts for sourceHashOf(): what prepareConfigToBePublished() changes when it's embedded is
+         * undone or done here too (local dependencies become "*", no history file, no additional file paths), and
+         * targetVersions is dropped, since an editor updates it in memory before the stored pxt.json catches up.
          */
-        sourceHash(): string {
-            return MainPackage.sourceHashOf(f => this.readFile(f))
+        private static normalizedConfigForHash(config: pxt.PackageConfig): pxt.PackageConfig {
+            const cfg = U.clone(config)
+            delete (<any>cfg).installedVersion
+            delete cfg.additionalFilePath
+            delete cfg.additionalFilePaths
+            delete cfg.targetVersions
+            U.iterMap(cfg.dependencies || {}, (k, v) => {
+                if (!v || /^(file|workspace):/.test(v))
+                    cfg.dependencies[k] = "*"
+            })
+            if (cfg.files)
+                cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE)
+            return cfg
         }
 
         async filesToBePublishedAsync(allowPrivate = false, packExternalExtensions = false): Promise<Map<string>> {
