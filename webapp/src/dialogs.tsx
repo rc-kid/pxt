@@ -80,7 +80,7 @@ export function showAboutDialogAsync(projectView: IProjectView) {
                         {targetTheme.termsOfUseUrl ? <a target="_blank" className="item" href={targetTheme.termsOfUseUrl} rel="noopener noreferrer">{lf("Terms of Use")}</a> : undefined}
                         &nbsp;&nbsp;&nbsp; {targetTheme.privacyUrl ? <a target="_blank" className="item" href={targetTheme.privacyUrl} rel="noopener noreferrer">{lf("Privacy")}</a> : undefined}
                     </p>
-                    {targetTheme.copyrightText ? <p> {targetTheme.copyrightText} </p> : undefined}
+                    {targetTheme.copyrightText ? <p> {sui.textWithLinks(targetTheme.copyrightText)} </p> : undefined}
                 </div>
             })
         });

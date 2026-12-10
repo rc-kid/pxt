@@ -1575,3 +1575,23 @@ export class PlainCheckbox extends data.Component<PlainCheckboxProps, PlainCheck
             onChange={this.setCheckedBit} />
     }
 }
+
+/**
+ * Text from the target's theme (e.g. appTheme.copyrightText) with markdown-style links, "[label](https://...)", made
+ * into links that open in a new tab. Everything else stays plain text.
+ */
+export function textWithLinks(text: string): React.ReactNode[] {
+    const parts: React.ReactNode[] = [];
+    const link = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+    let last = 0;
+    let m: RegExpExecArray;
+    while ((m = link.exec(text))) {
+        if (m.index > last)
+            parts.push(text.slice(last, m.index));
+        parts.push(<a key={m.index} href={m[2]} target="_blank" rel="noopener noreferrer">{m[1]}</a>);
+        last = link.lastIndex;
+    }
+    if (last < text.length)
+        parts.push(text.slice(last));
+    return parts;
+}

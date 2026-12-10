@@ -485,7 +485,7 @@ declare namespace pxt {
         lockedEditor?: boolean; // remove default home navigation links from the editor
         hideReplaceMyCode?: boolean; // hides the "replace my code" button for tutorials with templates in their markdown
         fileNameExclusiveFilter?: string; // anything that does not match this regex is removed from the filename,
-        copyrightText?: string; // footer text for any copyright text to be included at the bottom of the home screen and about page
+        copyrightText?: string; // footer text for any copyright text to be included at the bottom of the home screen and about page; "[label](https://...)" becomes a link
         browserDbPrefixes?: { [majorVersion: number]: string }; // Prefix used when storing projects in the DB to allow side-by-side projects of different major versions
         editorVersionPaths?: { [majorVersion: number]: string }; // A map of major editor versions to their corresponding paths (alpha, v1, etc.)
         experiments?: string[]; // list of experiment ids, also enables this feature
