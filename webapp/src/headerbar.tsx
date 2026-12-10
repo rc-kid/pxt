@@ -32,6 +32,12 @@ export class HeaderBar extends data.Component<ISettingsProps, {}> {
         if (this.getView() !== "home") this.props.parent.showExitAndSaveDialog();
     }
 
+    connectDevice = async () => {
+        pxt.tickEvent("menu.connectdevice", undefined, { interactiveConsent: true });
+        // pairing connects the device, and the connection change identifies it and its game
+        await this.props.parent.pairAsync();
+    }
+
     showShareDialog = () => {
         pxt.tickEvent("menu.share", undefined, { interactiveConsent: true });
         this.props.parent.showShareDialog();
@@ -295,6 +301,12 @@ export class HeaderBar extends data.Component<ISettingsProps, {}> {
         const showHomeButton = (view === "editor" || view === "tutorial-tab") && !targetTheme.lockedEditor && !isController;
         const showShareButton = (view === "editor" || view === "tutorial-tab") && header && pxt.appTarget.cloud?.sharing && !isController;
         const showHelpButton = view === "editor" && targetTheme.docMenu?.length;
+        // where sign-in would be (e.g. a static build has none): connect a device. A site can't see a USB device it
+        // has no permission for, so the user has to ask; once paired, the device is connected by itself (home screen).
+        // Not hidden while connecting: the home screen tries to reach a paired device several times at startup
+        const showConnectButton = !hasIdentity && (view === "home" || view === "editor")
+            && !!targetTheme.checkForHwVariantWebUSB && !!this.getData("packetio:webusb")
+            && !this.getData("packetio:connected");
 
         // Approximate each tutorial step to be 22 px
         const manyTutorialSteps = view == "tutorial" && (tutorialOptions.tutorialStepInfo.length * 22 > window.innerWidth / 3);
@@ -319,6 +331,8 @@ export class HeaderBar extends data.Component<ISettingsProps, {}> {
                 {showHelpButton && <container.DocsMenu parent={this.props.parent} editor={activeEditor} inBlocks={this.props.parent.isBlocksActive()} />}
                 {this.getSettingsMenu(view)}
                 {hasIdentity && (view === "home" || view === "editor" || view === "tutorial-tab") && <identity.UserMenu parent={this.props.parent} />}
+                {showConnectButton && <sui.Item className="icon connectdevice" role="button" icon="usb large" text={lf("Connect device")} textClass="landscape only"
+                    title={lf("Connect your device to download games to it and open the game on it")} ariaLabel={lf("Connect device")} onClick={this.connectDevice} />}
             </div>
         </div>
     }

@@ -487,11 +487,15 @@ export async function initAsync() {
     if ((pxt.appTarget?.compile?.isNative || pxt.appTarget?.compile?.hasHex || detectHwVariant) && canUseWebUSBInCurrentShell) {
         if (pxt.shell.getControllerMode() !== pxt.shell.ControllerMode.App && pxt.usb.isAvailable() && pxt.appTarget?.compile?.webUSB) {
             log(`enabled webusb`);
+            const changed = !pxt.usb.isEnabled;
             pxt.usb.setEnabled(true);
             pxt.packetio.mkPacketIOAsync = pxt.usb.mkWebUSBHIDPacketIOAsync;
+            if (changed) data.invalidate("packetio:webusb");
         } else {
             log(`webusb disabled`);
+            const changed = pxt.usb.isEnabled;
             pxt.usb.setEnabled(false);
+            if (changed) data.invalidate("packetio:webusb");
             if (!pxt.appTarget?.compile?.disableHIDBridge && pxt.BrowserUtils.isLocalHostDev()) {
                 log(`enabled hid bridge`);
                 pxt.packetio.mkPacketIOAsync = hidbridge.mkHIDBridgePacketIOAsync;
@@ -753,6 +757,8 @@ function handlePacketIOApi(r: string) {
             return pxt.packetio.isConnecting();
         case "icon":
             return pxt.packetio.icon();
+        case "webusb":
+            return pxt.usb.isEnabled;
     }
     return false;
 }
