@@ -845,7 +845,10 @@ namespace pxt.auth {
     }
 
     export function hasIdentity(): boolean {
-        return !authDisabled && !pxt.BrowserUtils.isPxtElectron() && identityProviders().length > 0 && !pxt.shell.isTimeMachineEmbed();
+        // a static build (pxt staticpkg) has no backend: the auth calls go to /api/auth/... on the site itself
+        // (AuthClient.staticApiAsync), which isn't there, so there is no sign-in
+        return !authDisabled && !pxt.BrowserUtils.isPxtElectron() && identityProviders().length > 0 && !pxt.shell.isTimeMachineEmbed()
+            && !pxt.webConfig?.isStatic;
     }
 
     function idpEnabled(idp: pxt.IdentityProviderId): boolean {
