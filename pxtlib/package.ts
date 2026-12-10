@@ -588,6 +588,7 @@ namespace pxt {
                 // invalid entries being added to pxt.json
                 this.config.files = this.config.files.filter(f =>
                     f !== pxt.HISTORY_FILE &&
+                    f !== pxt.FLASHES_FILE &&
                     f !== pxt.CONFIG_NAME &&
                     f !== "undefined" &&
                     f !== "null" &&
@@ -1319,6 +1320,10 @@ namespace pxt {
                         // matched with a project in the workspace without unpacking the sources
                         projectId: this.projectId(),
                         srcHash: MainPackage.sourceHashOf(f => files[f]),
+                        // when, and by which browser (an anonymous id), the game was built for the device: tells
+                        // our own flashes from other people's (see pxt.flashes); only for workspace projects
+                        flashedAt: this.projectId() ? Date.now() : undefined,
+                        flashedBy: this.projectId() ? pxt.flashes.browserId() : undefined,
                     })
                     opts.embedBlob = ts.pxtc.encodeBase64(U.uint8ArrayToString(buf))
                 }
@@ -1370,7 +1375,7 @@ namespace pxt {
                 }
             })
 
-            cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE);
+            cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE && fn !== FLASHES_FILE);
             return cfg;
         }
 
@@ -1397,7 +1402,7 @@ namespace pxt {
                 files[pxt.CONFIG_NAME] = cfg ? Package.stringifyConfig(MainPackage.normalizedConfigForHash(cfg)) : cfgText
                 for (const f of (cfg?.files || []).concat(cfg?.testFiles || [])) {
                     // skip history file and the pxt cfg (not end user visible, history file can get really large)
-                    if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue
+                    if (f === pxt.CONFIG_NAME || f === HISTORY_FILE || f === FLASHES_FILE) continue
                     const text = readFile(f)
                     if (text != null)
                         files[f] = text
@@ -1422,7 +1427,7 @@ namespace pxt {
                     cfg.dependencies[k] = "*"
             })
             if (cfg.files)
-                cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE)
+                cfg.files = cfg.files.filter(fn => fn !== HISTORY_FILE && fn !== FLASHES_FILE)
             return cfg
         }
 
@@ -1437,7 +1442,7 @@ namespace pxt {
             files[pxt.CONFIG_NAME] = pxt.Package.stringifyConfig(cfg);
             for (let f of this.getFiles()) {
                 // already stored
-                if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue;
+                if (f === pxt.CONFIG_NAME || f === HISTORY_FILE || f === FLASHES_FILE) continue;
                 let str = this.readFile(f)
                 if (str == null)
                     U.userError("referenced file missing: " + f)
@@ -1631,5 +1636,54 @@ namespace pxt {
 
     export function isPkgBeta(cfg: { description?: string; }): boolean {
         return cfg && /\bbeta\b/.test(cfg.description);
+    }
+}
+
+/**
+ * The games of a project seen on devices, kept in the project's FLASHES_FILE: the ones this browser flashed and the
+ * ones others flashed, as found on a connected device. Each game is told apart by its sources' hash, the time it was
+ * built for the device and the (anonymous) id of the browser that built it, all stored on the device (embedMeta).
+ */
+namespace pxt.flashes {
+    export interface FlashRecord {
+        srcHash: string;   // MainPackage.sourceHashOf() of the game's sources
+        flashedAt: number; // when the game was built for the device (ms since 1970)
+        flashedBy: string; // the browser that built it, see browserId()
+    }
+
+    const BROWSER_ID_KEY = "flashes-browser-id"
+
+    /**
+     * A random id of this browser, made once and kept in local storage (so per browser profile and per site): who
+     * flashed a game, without saying who it is.
+     */
+    export function browserId(): string {
+        let id = pxt.storage.getLocal(BROWSER_ID_KEY)
+        if (!id) {
+            id = U.guidGen()
+            pxt.storage.setLocal(BROWSER_ID_KEY, id)
+        }
+        return id
+    }
+
+    /** The records of a FLASHES_FILE's text (none if there is no file or it can't be read), oldest first. */
+    export function parse(text: string): FlashRecord[] {
+        const data = text ? U.jsonTryParse(text) : undefined
+        return Array.isArray(data?.flashes) ? data.flashes : []
+    }
+
+    export function stringify(records: FlashRecord[]): string {
+        return JSON.stringify({ flashes: records }, null, 2)
+    }
+
+    /** The record for a device's embedMeta, or undefined if the game was built without the stamp. */
+    export function fromEmbedMeta(meta: any): FlashRecord {
+        if (!meta?.srcHash || !meta.flashedAt || !meta.flashedBy)
+            return undefined
+        return { srcHash: meta.srcHash, flashedAt: meta.flashedAt, flashedBy: meta.flashedBy }
+    }
+
+    export function find(records: FlashRecord[], r: FlashRecord): FlashRecord {
+        return records.find(x => x.srcHash === r.srcHash && x.flashedAt === r.flashedAt && x.flashedBy === r.flashedBy)
     }
 }

@@ -3002,8 +3002,9 @@ export class ProjectView
 
     /**
      * Identifies the connected device's hardware and the game on it: finds the source embedded in its program and
-     * compares the project id and source hash stored with it (embedMeta.projectId, srcHash) with the workspace.
-     * For now it only reports what it found in the console.
+     * compares the project id and source hash stored with it (embedMeta.projectId, srcHash) with the workspace, and
+     * records the game's flash in the project (recordDeviceFlashAsync). For now it only reports what it found in the
+     * console.
      */
     private async checkDeviceGameAsync(wr: pxt.packetio.PacketIOWrapper) {
         if (this.checkingDeviceGame || !wr?.familyID || !(wr instanceof pxt.HF2.Wrapper))
@@ -3047,7 +3048,8 @@ export class ProjectView
             const text = await workspace.getTextAsync(header.id)
             const same = !!meta.srcHash && meta.srcHash === pxt.MainPackage.sourceHashOf(f => text?.[f])
             const open = header.id === this.state.header?.id ? ", the open project" : ""
-            pxt.log(`${where}: device game "${meta.name}": project "${header.name}"${open}, ${same ? "same sources" : "different sources (another version)"} (${at})`)
+            const flash = await this.recordDeviceFlashAsync(header, meta)
+            pxt.log(`${where}: device game "${meta.name}": project "${header.name}"${open}, ${same ? "same sources" : "different sources (another version)"}, ${flash} (${at})`)
             if (!same)
                 await this.logDeviceGameDiffAsync(wr, src, text)
         } catch (e) {
@@ -3582,6 +3584,45 @@ export class ProjectView
         }
     }
 
+    /**
+     * Adds the device game's flash (its source hash, when and by which browser it was built, see pxt.flashes) to the
+     * project's flashes file, if it isn't there yet, and describes it for the console: whose flash it is, whether we
+     * knew it, and how it relates to the project's last change.
+     */
+    private async recordDeviceFlashAsync(header: pxt.workspace.Header, meta: any): Promise<string> {
+        // the open project's files are the editor's: write there, or its next save would drop the file
+        const epkg = pkg.mainEditorPkg()?.header?.id === header.id ? pkg.mainEditorPkg() : undefined
+        const text = epkg ? undefined : await workspace.getTextAsync(header.id)
+        const records = pxt.flashes.parse(epkg ? epkg.files[pxt.FLASHES_FILE]?.content : text?.[pxt.FLASHES_FILE])
+        const record = pxt.flashes.fromEmbedMeta(meta)
+
+        if (!record) {
+            // built before the flash stamp, or from a downloaded file of another editor
+            const known = records.filter(r => r.srcHash === meta.srcHash)
+            return known.length
+                ? `not stamped, but these sources were flashed ${known.length} time(s), last on ${new Date(known[known.length - 1].flashedAt).toLocaleString()}`
+                : "not stamped, sources not in the project's flashes"
+        }
+
+        const isNew = !pxt.flashes.find(records, record)
+        if (isNew) {
+            records.push(record)
+            records.sort((a, b) => a.flashedAt - b.flashedAt)
+            const content = pxt.flashes.stringify(records)
+            if (epkg)
+                await epkg.setContentAsync(pxt.FLASHES_FILE, content)
+            else if (text)
+                await workspace.saveAsync(header, { ...text, [pxt.FLASHES_FILE]: content })
+        }
+
+        const ours = record.flashedBy === pxt.flashes.browserId()
+        const who = ours ? "flashed from this browser" : `flashed from another browser (${record.flashedBy.slice(0, 8)})`
+        const when = new Date(record.flashedAt).toLocaleString()
+        const age = record.flashedAt < (header.modificationTime || 0) * 1000 ? "before" : "after"
+        pxt.debug(`flashes of "${header.name}": ${records.map(r => `\n  ${new Date(r.flashedAt).toLocaleString()} ${r.flashedBy === pxt.flashes.browserId() ? "this browser" : r.flashedBy.slice(0, 8)} ${r.srcHash.slice(0, 8)}`).join("")}`)
+        return `${who} on ${when}, ${age} the project's last change, ${isNew ? "new to the project's flashes (recorded)" : "already in the project's flashes"}`
+    }
+
     // device games (project ids) the user didn't want to open, not offered again in this session
     private declinedDeviceGames: pxt.Map<boolean> = {}
 
@@ -3596,7 +3637,7 @@ export class ProjectView
             return
         const ok = await core.confirmAsync({
             header: lf("Open the game from your device?"),
-            body: lf("The device has the game \"{0}\", which isn't in your projects. Do you want to add it and open it?", meta.name || lf("Untitled")),
+            body: lf("The device has the game “{0}”, which isn't in your projects. Do you want to add it and open it?", meta.name || lf("Untitled")),
             agreeLbl: lf("Open it"),
             disagreeLbl: lf("Not now"),
         })
@@ -3614,6 +3655,10 @@ export class ProjectView
             if (!data?.meta || !defaultImporter.canImport(data))
                 throw new Error("the source on the device is not a project for this editor")
             const files = JSON.parse(data.source) as pxt.workspace.ScriptText
+            // the project starts with the device's game as its first flash
+            const record = pxt.flashes.fromEmbedMeta(meta)
+            if (record)
+                files[pxt.FLASHES_FILE] = pxt.flashes.stringify([record])
             const targetVersion = data.meta.targetVersions?.target
             const checkAsync = this.tryCheckTargetVersionAsync(targetVersion)
             if (checkAsync) {
@@ -3862,6 +3907,9 @@ export class ProjectView
 
                     let elapsed = Date.now() - deployStartTime;
                     pxt.tickEvent("deploy.finished", { "elapsedMs": elapsed });
+                    // flashed over WebUSB: look at the game on the device, which records the flash in the project
+                    if (pxt.packetio.isConnected())
+                        this.onPacketIOConnectionChanged()
                 }
                 catch (e) {
                     if (e.notifyUser) {

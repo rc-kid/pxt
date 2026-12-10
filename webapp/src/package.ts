@@ -392,8 +392,8 @@ export class EditorPackage {
             f = new File(this, n, '')
             this.files[n] = f
 
-            // if this is a new file, add it to the config but skip the history file and pxt.json
-            if (n !== pxt.CONFIG_NAME && n !== pxt.HISTORY_FILE) {
+            // if this is a new file, add it to the config but skip the history file, the flashes file and pxt.json
+            if (n !== pxt.CONFIG_NAME && n !== pxt.HISTORY_FILE && n !== pxt.FLASHES_FILE) {
                 await this.updateConfigAsync(cfg => {
                     if (cfg.files.indexOf(n) < 0) {
                         cfg.files.push(n);
@@ -460,7 +460,7 @@ export class EditorPackage {
     sortedFiles(): File[] {
         let lst = Util.values(this.files)
         if (!pxt.options.debug)
-            lst = lst.filter(f => f.name != pxt.github.GIT_JSON && f.name != pxt.SIMSTATE_JSON && f.name != pxt.SERIAL_EDITOR_FILE && f.name != pxt.PALETTES_FILE && f.name !== pxt.HISTORY_FILE)
+            lst = lst.filter(f => f.name != pxt.github.GIT_JSON && f.name != pxt.SIMSTATE_JSON && f.name != pxt.SERIAL_EDITOR_FILE && f.name != pxt.PALETTES_FILE && f.name !== pxt.HISTORY_FILE && f.name !== pxt.FLASHES_FILE)
         lst.sort((a, b) => a.weight() - b.weight() || Util.strcmp(a.name, b.name))
         return lst
     }
