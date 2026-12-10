@@ -842,7 +842,9 @@ async function pkgVersionAsync() {
 
 function targetFileList() {
     let lst = onlyExts(nodeutil.allFiles("built"), [".js", ".css", ".json", ".webmanifest"])
-        .concat(nodeutil.allFiles(path.join(simDir(), "public")));
+    // no simulator folder when the target's simulator source isn't available (e.g. pxt-arcade without pxt-arcade-sim)
+    if (simDir())
+        lst = lst.concat(nodeutil.allFiles(path.join(simDir(), "public")));
     if (simDir() != "sim")
         lst = lst.concat(nodeutil.allFiles(path.join("sim", "public"), { maxDepth: 5, allowMissing: true }))
     pxt.debug(`target files (on disk): ${lst.join('\r\n    ')}`)
